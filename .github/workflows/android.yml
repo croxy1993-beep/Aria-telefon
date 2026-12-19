@@ -2,8 +2,6 @@ name: Build Aria Android
 on:
   workflow_dispatch:
   push:
-    paths:
-      - 'android/**'
 permissions:
   contents: write
 jobs:
@@ -15,16 +13,42 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Fix flat upload layout
+        run: |
+          # Dosyalar klasörsüz (düz) yüklendiyse doğru yerlerine taşı
+          if [ -f MainActivity.kt ] && [ ! -d app ]; then
+            mkdir -p app/src/main/java/com/aria/assistant app/src/main/res/values app/src/main/res/drawable-nodpi
+            for f in build.gradle*.kts; do
+              if grep -q namespace "$f"; then cp "$f" /tmp/app-build.kts; else cp "$f" /tmp/root-build.kts; fi
+              rm "$f"
+            done
+            cp /tmp/root-build.kts build.gradle.kts
+            cp /tmp/app-build.kts app/build.gradle.kts
+            mv MainActivity.kt app/src/main/java/com/aria/assistant/
+            mv AndroidManifest.xml app/src/main/
+            mv strings.xml app/src/main/res/values/
+            mv aria_logo.png app/src/main/res/drawable-nodpi/
+            echo "Duz yukleme duzeltildi."
+          fi
+      - name: Find Android project
+        run: |
+          S=$(find . -name settings.gradle.kts -not -path './.git/*' | head -1)
+          if [ -z "$S" ]; then
+            echo "settings.gradle.kts bulunamadi. Depodaki dosyalar:"
+            find . -maxdepth 4 -not -path './.git*' | head -60
+            exit 1
+          fi
+          echo "DIR=$(dirname "$S")" >> "$GITHUB_ENV"
       - name: Accept Android licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
       - name: Build APK
-        working-directory: android
+        working-directory: ${{ env.DIR }}
         run: gradle assembleDebug --no-daemon
       - name: Rename APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk Aria-Android.apk
+        run: cp "$DIR/app/build/outputs/apk/debug/app-debug.apk" Aria-Android.apk
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
